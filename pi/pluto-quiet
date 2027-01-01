@@ -1,0 +1,8 @@
+#!/bin/bash
+# Switch the Pluto's transmit oscillator off and set its lowest level.
+# Fails with 3 when no Pluto answers, so that odr-dabmod.service tries again (it accepts 1 as a normal stop).
+U=$(timeout 10 iio_info -S usb 2>/dev/null | grep -o "usb:[0-9.]*" | head -1)
+[ -n "$U" ] || { echo "pluto-quiet: no Pluto on USB"; exit 3; }
+timeout 5 iio_attr -u "$U" -c ad9361-phy altvoltage1 powerdown 1 >/dev/null || exit 3
+timeout 5 iio_attr -u "$U" -o -c ad9361-phy voltage0 hardwaregain -- -89 >/dev/null || exit 3
+echo "pluto-quiet: $U output off"

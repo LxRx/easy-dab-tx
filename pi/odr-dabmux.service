@@ -1,0 +1,21 @@
+# Starts ODR-DabMux at boot and again if it ever stops.
+# Install: sudo cp ~/dab/odr-dabmux.service /etc/systemd/system/ && sudo systemctl enable --now odr-dabmux
+# Log:     journalctl -u odr-dabmux -f
+[Unit]
+Description=ODR-DabMux, ESP32 DAB+ ensemble
+Wants=network-online.target
+After=network-online.target chrony.service
+StartLimitIntervalSec=0
+
+[Service]
+User=dabmux
+WorkingDirectory=/home/dabmux/dab
+# The Pi has no battery clock: wait up to 60 s for the network time, then start anyway.
+ExecStartPre=-/usr/bin/chronyc waitsync 12 0 0 5
+ExecStart=/usr/bin/odr-dabmux /home/dabmux/dab/dab-v3.mux
+Restart=always
+RestartSec=2
+LimitRTPRIO=50
+
+[Install]
+WantedBy=multi-user.target

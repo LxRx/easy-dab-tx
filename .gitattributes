@@ -1,0 +1,14 @@
+# Everything under pi/ runs on Linux: Windows line endings would break the scripts.
+* text=auto
+pi/** text eol=lf
+tools/*.py text eol=lf
+build_opt.h text eol=lf
+
+# Third-party code is kept byte for byte.
+firmware/*/src/** -text
+firmware/*/src/** linguist-vendored
+
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.mp4 binary

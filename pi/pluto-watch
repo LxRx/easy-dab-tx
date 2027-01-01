@@ -1,0 +1,47 @@
+#!/bin/bash
+# Power-cycles the Pi's USB ports when the Pluto is missing, which is close to replugging its cable.
+# Runs as root from pluto-watch.service. Raspberry Pi 4: hub 1-1, all four ports switch together.
+# The values below can be set from outside for testing.
+SYS=${SYS:-/sys/bus/usb/devices}
+UHUBCTL=${UHUBCTL:-/usr/sbin/uhubctl}
+WAIT=${WAIT:-45}         # seconds without a Pluto before the first power cycle (it needs 30 s to start)
+RETRY=${RETRY:-60}       # seconds to wait after each power cycle
+FAST_TRIES=${FAST_TRIES:-5}
+SLOW_RETRY=${SLOW_RETRY:-600}   # after that many tries without success
+OFF=${OFF:-8}            # seconds without power
+POLL=${POLL:-3}
+
+present() {
+    local d
+    for d in "$SYS"/*/; do
+        [ "$(cat "$d/idVendor" 2>/dev/null)" = 0456 ] || continue
+        case "$(cat "$d/idProduct" 2>/dev/null)" in b673|b674) return 0;; esac
+    done
+    return 1
+}
+power() { "$UHUBCTL" -l 1-1 -a "$1" >/dev/null 2>&1; }
+cycle() {
+    power off || echo "uhubctl could not switch the power off"
+    sleep "$OFF"
+    power on || { sleep 1; power on; } || echo "uhubctl could not switch the power on"
+}
+# never leave the ports without power
+trap 'power on; exit 0' TERM INT
+
+state=unknown; tries=0; limit=$WAIT; since=$SECONDS
+while true; do
+    if present; then
+        [ $state = present ] || echo "Pluto present (power cycles used: $tries)"
+        state=present; tries=0; limit=$WAIT; since=$SECONDS
+    else
+        [ $state = missing ] || { echo "Pluto missing"; state=missing; since=$SECONDS; }
+        if [ $((SECONDS - since)) -ge "$limit" ]; then
+            tries=$((tries + 1))
+            echo "no Pluto for $limit s: USB power cycle $tries"
+            cycle
+            limit=$RETRY; [ $tries -lt "$FAST_TRIES" ] || limit=$SLOW_RETRY
+            since=$SECONDS
+        fi
+    fi
+    sleep "$POLL" & wait $!
+done

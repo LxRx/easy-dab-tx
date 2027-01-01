@@ -1,0 +1,24 @@
+# Wi-Fi credentials: copy secrets.example.h to secrets.h
+secrets.h
+
+# WireGuard configuration and keys
+wg*.conf
+*.key
+
+# Build output. Do not publish compiled firmware: see THIRD_PARTY.md
+build/
+*.bin
+*.elf
+*.map
+
+# Logs, captures, caches
+*.log
+*.iq
+__pycache__/
+*.pyc
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

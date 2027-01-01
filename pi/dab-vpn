@@ -1,0 +1,79 @@
+#!/bin/bash
+# WireGuard server for the DAB+ encoders. Run on the Pi:
+#   sudo ./dab-vpn init                                 install, make the Pi's key, start now and at every boot
+#   sudo ./dab-vpn add <name> <address> <public key>    allow one encoder, for example: add n16r8 10.88.0.11 AbC...=
+#   sudo ./dab-vpn remove <name>                        block it again, for example when a board is lost
+#   sudo ./dab-vpn status
+# Encoders can only reach the mux ports 9001-9008 and ping the Pi: no SSH, no other devices at home.
+set -euo pipefail
+umask 077
+DIR=/etc/wireguard; CONF=$DIR/wg0.conf; NET=10.88.0; PORT=51820
+die() { echo "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "Run with sudo."
+
+case "${1:-}" in
+init)
+  command -v wg >/dev/null && command -v nft >/dev/null || { apt-get update; apt-get install -y wireguard-tools nftables; }
+  mkdir -p $DIR
+  cat > $DIR/dab.nft <<E
+table inet dabvpn {}
+delete table inet dabvpn
+table inet dabvpn {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "wg0" ct state established,related accept
+    iifname "wg0" tcp dport 9001-9008 accept
+    iifname "wg0" icmp type echo-request accept
+    iifname "wg0" counter drop
+  }
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    iifname "wg0" drop
+    oifname "wg0" drop
+  }
+}
+E
+  if [ -e $CONF ]; then echo "$CONF exists: key and encoders kept."
+  else
+    cat > $CONF <<E
+[Interface]
+Address = $NET.1/24
+ListenPort = $PORT
+PrivateKey = $(wg genkey)
+PreUp = nft -f $DIR/dab.nft
+PostDown = nft delete table inet dabvpn
+E
+  fi
+  systemctl enable wg-quick@wg0
+  systemctl restart wg-quick@wg0
+  echo; echo "Pi public key: $(wg show wg0 public-key)"
+  ;;
+add)
+  [ $# = 4 ] || die "Usage: dab-vpn add <name> <address> <public key>"
+  [[ $2 =~ ^[A-Za-z0-9_-]+$ ]] || die "Name: letters, digits, - and _ only."
+  [[ $3 =~ ^10\.88\.0\.([0-9]{1,3})$ ]] && (( 10#${BASH_REMATCH[1]} >= 2 && 10#${BASH_REMATCH[1]} <= 254 )) || die "Address: $NET.2 to $NET.254."
+  [[ $4 =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "That is not a WireGuard public key (44 characters, ending in =)."
+  [ -e $CONF ] || die "Run init first."
+  grep -qxF "# encoder $2" $CONF && die "$2 exists already: remove it first."
+  grep -qF "AllowedIPs = $3/32" $CONF && die "$3 is in use."
+  grep -qF "PublicKey = $4" $CONF && die "This key is in use."
+  wg set wg0 peer "$4" allowed-ips "$3/32"
+  printf '\n# encoder %s\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n' "$2" "$4" "$3" >> $CONF
+  echo "Added $2 at $3."
+  ;;
+remove)
+  [ $# = 2 ] || die "Usage: dab-vpn remove <name>"
+  key=$(grep -xF -A3 "# encoder $2" $CONF | sed -n 's/^PublicKey = //p')
+  [ -n "$key" ] || die "No encoder named $2."
+  wg set wg0 peer "$key" remove
+  awk -v h="# encoder $2" '$0 == h {skip = 4} skip > 0 {skip--; next} {print}' $CONF > $CONF.new
+  mv $CONF.new $CONF
+  echo "Removed $2."
+  ;;
+status)
+  grep -A3 '^# encoder' $CONF | grep -vE '^(\[Peer\]|--)' || echo "No encoders yet."
+  echo; wg show wg0
+  nft list table inet dabvpn | grep counter || true
+  ;;
+*) sed -n '2,7p' "$0" ;;
+esac

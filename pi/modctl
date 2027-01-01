@@ -1,0 +1,8 @@
+#!/bin/bash
+# modctl            show the modulator state
+# modctl gain N     set the Pluto level, 0 (lowest) .. 89
+exec 3<>/dev/tcp/127.0.0.1/2121 || exit 1
+[ "$1" = gain ] && printf "set sdr txgain %s\n" "$2" >&3
+for p in "sdr txgain" "sdr channel" "sdr underruns" "sdr frames" "mainloop num_modulator_restarts"; do printf "get %s\n" "$p" >&3; done
+printf "quit\n" >&3
+timeout 3 cat <&3 | grep "^>" | tr "\n" " "; echo

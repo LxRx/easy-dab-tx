@@ -1,0 +1,129 @@
+diff --git a/PlutoSDR_Streaming.cpp b/PlutoSDR_Streaming.cpp
+index bb66f77..cc72911 100644
+--- a/PlutoSDR_Streaming.cpp
++++ b/PlutoSDR_Streaming.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <algorithm>
+ #include "SoapyPlutoSDR.hpp"
+ #include <memory>
+ #include <iostream>
+@@ -614,6 +616,18 @@ tx_streamer::tx_streamer(const iio_device *_dev, const plutosdrStreamFormat _for
+ 		throw std::runtime_error("cf-ad9361-dds-core-lpc not found!");
+ 	}
+ 
++	// PLUTO_TX_RESERVE: number of silent buffers kept ahead (0..5), 0 = report underflows only
++	if (const char *env = std::getenv("PLUTO_TX_RESERVE")) {
++		reserve_buffers = std::min(5, std::max(0, std::atoi(env)));
++	}
++	const unsigned int kernel_buffers = 8;
++	int kret = iio_device_set_kernel_buffers_count(dev, kernel_buffers);
++	if (kret < 0) {
++		SoapySDR_logf(SOAPY_SDR_WARNING, "Cannot set %u TX kernel buffers (%d), reserve disabled", kernel_buffers, kret);
++		reserve_buffers = 0;
++	}
++	SoapySDR_logf(SOAPY_SDR_INFO, "TX reserve: %u buffers", reserve_buffers);
++
+ 	unsigned int nb_channels = iio_device_get_channels_count(dev), i;
+ 	for (i = 0; i < nb_channels; i++)
+ 		iio_channel_disable(iio_device_get_channel(dev, i));
+@@ -717,12 +731,41 @@ void tx_streamer::set_buffer_size(const size_t _buffer_size){
+ 			SoapySDR_logf(SOAPY_SDR_ERROR, "Unable to create TX buffer!");
+ 			throw std::runtime_error("Unable to create TX buffer!\n");
+ 		}
++		primed = false;
+ 
+ 	}
+ 
+ 	this->buffer_size=_buffer_size;
+ }
+ 
++// Read and clear the sticky underflow flag of the DAC core (UI_STATUS, bit 0, write 1 to clear).
++bool tx_streamer::take_underflow_flag()
++{
++	iio_device *d = const_cast<iio_device *>(dev);
++	uint32_t status = 0;
++	if (iio_device_reg_read(d, 0x80000088, &status) < 0 || !(status & 1)) {
++		return false;
++	}
++	iio_device_reg_write(d, 0x80000088, 1);
++	return true;
++}
++
++// Queue silence ahead of the signal. Only call while no samples wait in buf.
++void tx_streamer::push_reserve()
++{
++	uint8_t *start = (uint8_t *)iio_buffer_start(buf);
++	for (unsigned int i = 0; i < reserve_buffers; i++) {
++		memset(start, 0, (uint8_t *)iio_buffer_end(buf) - start);
++		if (iio_buffer_push(buf) < 0) {
++			SoapySDR_log(SOAPY_SDR_ERROR, "Cannot queue the TX reserve");
++			break;
++		}
++		start = (uint8_t *)iio_buffer_start(buf);
++	}
++	primed = true;
++	first_after_reserve = true;
++}
++
+ size_t tx_streamer::get_mtu_size() {
+     return this->mtu_size;
+ }
+@@ -738,6 +781,24 @@ int tx_streamer::send(	const void * const *buffs,
+         return 0;
+     }
+ 
++	if (items_in_buf == 0) {
++		if (!primed) {
++			push_reserve();
++		}
++		else if (first_after_reserve) {
++			// the flag is always set from the idle time before the start
++			take_underflow_flag();
++			first_after_reserve = false;
++		}
++		else if (take_underflow_flag()) {
++			underflow_count++;
++			SoapySDR_logf(SOAPY_SDR_WARNING, "TX underflow %lu, rebuilding the reserve", underflow_count);
++			push_reserve();
++			// nothing was taken from the caller, who must send the same samples again
++			return SOAPY_SDR_UNDERFLOW;
++		}
++	}
++
+ 	size_t items = std::min(this->buffer_size - items_in_buf, numElems);
+ 
+ 	int16_t src = 0;
+@@ -831,11 +892,11 @@ int tx_streamer::send(	const void * const *buffs,
+ 		int ret = send_buf();
+ 
+ 		if (ret < 0) {
+-			return SOAPY_SDR_ERROR;
++			return SOAPY_SDR_STREAM_ERROR; // SOAPY_SDR_ERROR is a log level (+3), callers took it for 3 samples sent
+ 		}
+ 
+ 		if ((size_t)ret != this->buffer_size) {
+-			return SOAPY_SDR_ERROR;
++			return SOAPY_SDR_STREAM_ERROR; // SOAPY_SDR_ERROR is a log level (+3), callers took it for 3 samples sent
+ 		}
+ 	}
+ 
+diff --git a/SoapyPlutoSDR.hpp b/SoapyPlutoSDR.hpp
+index 875ae85..139eead 100644
+--- a/SoapyPlutoSDR.hpp
++++ b/SoapyPlutoSDR.hpp
+@@ -84,6 +84,14 @@ class tx_streamer {
+ 		bool bufflen_given = false;
+ 		size_t mtu_size;
+ 
++		// Reserve: silent buffers queued ahead of the signal, so that a late writer leaves no gap.
++		void push_reserve();
++		bool take_underflow_flag();
++		unsigned int reserve_buffers = 3;
++		bool primed = false;
++		bool first_after_reserve = false;
++		unsigned long underflow_count = 0;
++
+ };
+ 
+ // A local spin_mutex usable with std::lock_guard

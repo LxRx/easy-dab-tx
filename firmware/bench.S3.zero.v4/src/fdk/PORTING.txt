@@ -1,0 +1,14 @@
+Third-Party Modified Version of the Fraunhofer FDK AAC Codec Library for Android.
+
+Source : https://github.com/Opendigitalradio/fdk-aac  branch dabplus
+Commit : 3eab23670d4d9fb2a8ee01c1be7b4acfc14c1552
+Licence: see NOTICE (no patent licence is granted)
+
+Changes made 2026-12-31 for the ESP32 benchmark:
+- Encoder libraries only (AACenc, SBRenc, MpegTPEnc, FDK, SYS), flattened into one folder.
+- aacenc_lib.cpp, scale.h : relative include paths adjusted.
+- FDK_archdef.h : Xtensa/RISC-V branch (32x32 and 32x16 multiplies, 16-bit tables).
+- clz.h, clz_esp.h : count-leading-zeros through the compiler builtin.
+- genericStds.cpp, fdk_port.h : heap calls routed to the sketch.
+- every .cpp : includes fdk_esp_opt.h first (selects -O2, forces inlining of inline functions).
+- tpenc_lib.cpp : "version" renamed to tpenc_version.h (clashes with the C++20 header name).

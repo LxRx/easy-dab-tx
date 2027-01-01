@@ -1,0 +1,31 @@
+# Transmits the ensemble through the ADALM-Pluto at boot, and again if it ever stops.
+# ON AIR WHENEVER THE PI HAS POWER: 11D, level 70. Cable and attenuators only.
+# Install: sudo cp ~/dab/odr-dabmod.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now odr-dabmod
+# Off:     sudo systemctl stop odr-dabmod        (until the next boot)
+#          sudo systemctl disable --now odr-dabmod   (for good)
+# Log:     ~/dab/dabmod.log        State: ~/dab/modctl
+[Unit]
+Description=ODR-DabMod, DAB+ ensemble to the ADALM-Pluto
+Wants=odr-dabmux.service
+After=odr-dabmux.service
+StartLimitIntervalSec=0
+
+[Service]
+User=dabmux
+WorkingDirectory=/home/dabmux/dab
+Environment=SOAPY_SDR_PLUGIN_PATH=/home/dabmux/dab/soapy-reserve
+ExecStartPre=/home/dabmux/dab/pluto-quiet
+ExecStart=/usr/bin/odr-dabmod /home/dabmux/dab/dabmod-service.ini
+ExecStopPost=-/home/dabmux/dab/pluto-quiet
+KillSignal=SIGINT
+# ODR-DabMod also returns 1 on a normal stop
+SuccessExitStatus=1
+TimeoutStopSec=10
+Restart=always
+RestartSec=5
+LimitRTPRIO=50
+StandardOutput=append:/home/dabmux/dab/dabmod.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target

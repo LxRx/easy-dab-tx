@@ -1,0 +1,13 @@
+# Brings the Pluto back when the Pi does not see it on USB, for example after a power cut.
+# Log: journalctl -u pluto-watch
+[Unit]
+Description=Power-cycle the USB ports when the ADALM-Pluto is missing
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/sbin/pluto-watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
